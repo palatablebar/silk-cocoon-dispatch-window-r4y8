@@ -1,0 +1,47 @@
+{
+  "k": 5,
+  "cases": [
+    {
+      "query_id": "EVAL-SPRING-PRIME",
+      "retrieved_ids": [
+        "CCB-2026-JSDT-003",
+        "CCB-2026-ZJNX-001",
+        "CCB-2026-HNSZ-008",
+        "CCB-2026-ZJTX-002",
+        "CCB-2026-JSHA-004"
+      ],
+      "relevant_ids": {
+        "CCB-2026-JSDT-003": 3.0,
+        "CCB-2026-ZJNX-001": 2.0,
+        "CCB-2026-HNSZ-008": 2.0
+      }
+    },
+    {
+      "query_id": "EVAL-EMPTY-RELEVANT",
+      "retrieved_ids": [
+        "CCB-2026-ZJNX-001",
+        "CCB-2026-ZJTX-002"
+      ],
+      "relevant_ids": {}
+    },
+    {
+      "query_id": "EVAL-ALL-NEGATIVE",
+      "retrieved_ids": [
+        "CCB-2026-ZJJX-005",
+        "CCB-2026-GXYZ-006",
+        "CCB-2026-SCNC-007"
+      ],
+      "relevant_ids": {
+        "CCB-2026-JSDT-003": 2.0,
+        "CCB-2026-ZJNX-001": 1.0
+      }
+    },
+    {
+      "query_id": "EVAL-EMPTY-POOL",
+      "retrieved_ids": [],
+      "relevant_ids": {
+        "CCB-2026-ZJNX-001": 1.0
+      }
+    }
+  ]
+}

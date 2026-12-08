@@ -1,0 +1,17 @@
+services:
+  silk-cocoon-recall:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "19612:8000"
+    environment:
+      SILK_HOST: "0.0.0.0"
+      SILK_PORT: "8000"
+      SILK_DB_PATH: "/tmp/silk_cocoon_recall.sqlite3"
+      SILK_EXPORT_DIR: "/tmp/silk_exports"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3

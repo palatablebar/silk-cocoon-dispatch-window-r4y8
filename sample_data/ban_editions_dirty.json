@@ -1,0 +1,32 @@
+[
+  {
+    "case_id": "BAN-VALID-V2",
+    "action": "publish",
+    "expected_version": 1,
+    "quarantined_regions": ["REG-GX-NORTH", "REG-SC-WEST", "REG-SC-BASIN"],
+    "quarantined_diseases": ["PEBRINE", "MUSCARDINE"],
+    "moisture_reject_pct": 13.0,
+    "drying_limit_hours": 22.0,
+    "reason": "川北暴雨增湿，收紧水分阈值至13.0%并封锁REG-SC-BASIN",
+    "actor": "zhejiang-silk-dispatch"
+  },
+  {
+    "case_id": "BAN-STALE-CONFLICT",
+    "action": "publish",
+    "expected_version": 1,
+    "quarantined_regions": ["REG-GX-NORTH"],
+    "quarantined_diseases": ["PEBRINE"],
+    "moisture_reject_pct": 15.0,
+    "drying_limit_hours": 30.0,
+    "reason": "过期终端误操作尝试放宽水分阈值（应当被版本乐观锁拒绝）",
+    "actor": "stale-station-client"
+  },
+  {
+    "case_id": "BAN-ROLLBACK-V1",
+    "action": "rollback",
+    "expected_version": 2,
+    "target_version": 1,
+    "reason": "川北复检合格后回滚恢复V1基线政策",
+    "actor": "quarantine-supervisor"
+  }
+]

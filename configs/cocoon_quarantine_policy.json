@@ -1,0 +1,17 @@
+{
+  "initial_version": 1,
+  "quarantined_regions": [
+    "REG-GX-NORTH",
+    "REG-SC-WEST"
+  ],
+  "quarantined_diseases": [
+    "PEBRINE",
+    "MUSCARDINE"
+  ],
+  "moisture_reject_pct": 13.5,
+  "drying_limit_hours": 24.0,
+  "min_reelable_rate": 0.86,
+  "min_unwinding_rate": 0.70,
+  "reason": "2026春末蚕区常规检疫与烘茧含水阈值基线",
+  "actor": "quarantine-board"
+}
