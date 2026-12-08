@@ -10,6 +10,7 @@ from .service import (
     publish_ban_edition,
     register_invalidation_listener,
     rollback_ban_edition,
+    unregister_invalidation_listener,
 )
 
 __all__ = [
@@ -24,4 +25,5 @@ __all__ = [
     "publish_ban_edition",
     "register_invalidation_listener",
     "rollback_ban_edition",
+    "unregister_invalidation_listener",
 ]

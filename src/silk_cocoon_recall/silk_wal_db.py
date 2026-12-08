@@ -164,6 +164,33 @@ class SilkWalDatabase:
                 )
                 """
             )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS intercept_orders (
+                    issue_seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                    order_id TEXT NOT NULL,
+                    fingerprint TEXT NOT NULL,
+                    request_id TEXT NOT NULL DEFAULT '',
+                    config_hash TEXT NOT NULL DEFAULT '',
+                    ban_version INTEGER NOT NULL DEFAULT 0,
+                    decision TEXT NOT NULL,
+                    selected_batch_id TEXT,
+                    status TEXT NOT NULL DEFAULT 'ISSUED',
+                    payload_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    invalidated_at TEXT,
+                    invalidated_reason TEXT
+                )
+                """
+            )
+            cur.execute(
+                "CREATE INDEX IF NOT EXISTS idx_intercept_orders_order_id "
+                "ON intercept_orders(order_id, issue_seq DESC)"
+            )
+            cur.execute(
+                "CREATE INDEX IF NOT EXISTS idx_intercept_orders_request "
+                "ON intercept_orders(request_id, issue_seq DESC)"
+            )
 
     @contextmanager
     def _immediate_tx(self) -> Iterator[sqlite3.Cursor]:
@@ -469,3 +496,130 @@ class SilkWalDatabase:
                 return [dict(r) for r in rows]
             finally:
                 cur.close()
+
+    # ------------------------------------------------------------------
+    # Interception order registry (拦截单持久化与禁调换版失效)
+    # ------------------------------------------------------------------
+
+    def insert_intercept_order_tx(
+        self,
+        *,
+        order_id: str,
+        fingerprint: str,
+        request_id: str,
+        config_hash: str,
+        ban_version: int,
+        decision: str,
+        selected_batch_id: str | None,
+        status: str,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Persist one interception-order issuance inside an immediate transaction."""
+        now = utc_now_iso()
+        payload_json = canonical_json(payload)
+        with self._immediate_tx() as cur:
+            cur.execute(
+                """
+                INSERT INTO intercept_orders (
+                    order_id, fingerprint, request_id, config_hash, ban_version,
+                    decision, selected_batch_id, status, payload_json, created_at,
+                    invalidated_at, invalidated_reason
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)
+                """,
+                (
+                    order_id,
+                    fingerprint,
+                    request_id,
+                    config_hash,
+                    int(ban_version),
+                    decision,
+                    selected_batch_id,
+                    status,
+                    payload_json,
+                    now,
+                ),
+            )
+            seq = int(cur.lastrowid)
+            row = cur.execute(
+                "SELECT * FROM intercept_orders WHERE issue_seq = ?", (seq,)
+            ).fetchone()
+            return dict(row)
+
+    def find_active_intercept_order(self, order_id: str) -> dict[str, Any] | None:
+        """Return the latest still-ISSUED row for a content-derived order_id."""
+        with self._lock:
+            cur = self._conn.cursor()
+            try:
+                row = cur.execute(
+                    """
+                    SELECT * FROM intercept_orders
+                    WHERE order_id = ? AND status = 'ISSUED'
+                    ORDER BY issue_seq DESC LIMIT 1
+                    """,
+                    (order_id,),
+                ).fetchone()
+                return dict(row) if row is not None else None
+            finally:
+                cur.close()
+
+    def get_latest_intercept_order(self, order_id: str) -> dict[str, Any] | None:
+        """Return the newest issuance row for an order_id regardless of status."""
+        with self._lock:
+            cur = self._conn.cursor()
+            try:
+                row = cur.execute(
+                    """
+                    SELECT * FROM intercept_orders
+                    WHERE order_id = ?
+                    ORDER BY issue_seq DESC LIMIT 1
+                    """,
+                    (order_id,),
+                ).fetchone()
+                return dict(row) if row is not None else None
+            finally:
+                cur.close()
+
+    def list_intercept_orders(self, request_id: str | None = None) -> list[dict[str, Any]]:
+        """List interception order issuances newest first (payload omitted)."""
+        with self._lock:
+            cur = self._conn.cursor()
+            try:
+                if request_id:
+                    rows = cur.execute(
+                        """
+                        SELECT issue_seq, order_id, fingerprint, request_id, config_hash,
+                               ban_version, decision, selected_batch_id, status,
+                               created_at, invalidated_at, invalidated_reason
+                        FROM intercept_orders WHERE request_id = ?
+                        ORDER BY issue_seq DESC
+                        """,
+                        (request_id,),
+                    ).fetchall()
+                else:
+                    rows = cur.execute(
+                        """
+                        SELECT issue_seq, order_id, fingerprint, request_id, config_hash,
+                               ban_version, decision, selected_batch_id, status,
+                               created_at, invalidated_at, invalidated_reason
+                        FROM intercept_orders ORDER BY issue_seq DESC
+                        """
+                    ).fetchall()
+                return [dict(r) for r in rows]
+            finally:
+                cur.close()
+
+    def invalidate_active_intercept_orders(self, reason: str) -> int:
+        """Mark all ISSUED interception orders INVALIDATED (ban rollback/publish)."""
+        now = utc_now_iso()
+        with self._immediate_tx() as cur:
+            cursor = cur.execute(
+                """
+                UPDATE intercept_orders
+                SET status = 'INVALIDATED',
+                    invalidated_at = ?,
+                    invalidated_reason = ?
+                WHERE status = 'ISSUED'
+                """,
+                (now, reason),
+            )
+            return int(cursor.rowcount or 0)

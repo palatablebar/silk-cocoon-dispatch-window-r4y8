@@ -14,6 +14,7 @@
 | `silk_ips_ranker` | IPS 消除头部茧站曝光偏置、平移 Softmax 极值稳健校准与批不变性评分 | `POST /api/cocoon/recall` | `src/silk_cocoon_recall/silk_ips_ranker/service.py` | `tests/test_silk_ips_ranker.py` |
 | `bale_quota_divider` | 最大余额法按茧站等级槽位切分鲜茧茧包配额并确保总量守恒 | `POST /api/cocoon/quota` | `src/silk_cocoon_recall/bale_quota_divider/service.py` | `tests/test_bale_quota_divider.py` |
 | `silk_ban_registry` | SQLite WAL `BEGIN IMMEDIATE` 乐观锁发布/回滚禁调版并广播失效下游缓存 | `CLI ban` / `POST /api/ban/publish` / `POST /api/ban/rollback` | `src/silk_cocoon_recall/silk_ban_registry/service.py` | `tests/test_silk_ban_registry.py` |
+| `cocoon_intercept_order` | 鲜蚕茧召回拦截单：禁调时窗半开区间碰撞裁决、等待+运程计入抵厂耗时与烘茧时限、临期等原批/调替补决策、内容指纹幂等重试与禁调换版失效重算 | `CLI intercept` / `POST /api/cocoon/intercept-order` / `GET /api/cocoon/intercept-orders` | `src/silk_cocoon_recall/cocoon_intercept_order/service.py` | `tests/test_cocoon_intercept_order.py` |
 | `cocoon_dispatch_log` | SHA-256 哈希链调拨审计台账、绑定 `config_hash` 缓存与原子 JSON 导出 | `GET /api/dispatch/chain` | `src/silk_cocoon_recall/cocoon_dispatch_log/service.py` | `tests/test_cocoon_dispatch_log.py` |
 | `silk_eval_probe` | 离线计算 Recall@k、MRR、NDCG@k 并安全处理空相关集与全负样本桶 | `CLI eval` / `POST /api/eval/probe` | `src/silk_cocoon_recall/silk_eval_probe/service.py` | `tests/test_silk_eval_probe.py` |
 
@@ -26,9 +27,13 @@
 | 并发修改禁调策略或换版后下游命中旧缓存 | 陈旧提交覆盖新版本，或换版后仍放行新近封禁产区 | SQLite WAL `BEGIN IMMEDIATE` 校验单调版本号，更新 `config_hash` 并级联清空三模块缓存 | `src/silk_cocoon_recall/silk_ban_registry/service.py` | `tests/test_silk_ban_registry.py` |
 | 茧包配额按权重切分出现整数舍入尾差 | 合计包数少于或多于采购目标总量 | 使用 `Decimal` 与最大余额法逐步配平至有效目标包数，并断言精确守恒 | `src/silk_cocoon_recall/bale_quota_divider/service.py` | `tests/test_bale_quota_divider.py` |
 | 离线评测出现空相关集或全负样本检索池 | 分母为零触发异常或指标虚高 | 显式标注 `EMPTY_RELEVANT_SET`、`EMPTY_RETRIEVED_POOL`、`ALL_NEGATIVE_BUCKET` 状态码 | `src/silk_cocoon_recall/silk_eval_probe/service.py` | `tests/test_silk_eval_probe.py` |
+| 在途批次运程与禁调时窗相交，或等待禁调解除后抵厂仍晚于备料截止/超烘茧时限 | 撞窗批次被错误入围；等待高解舒春茧挤占缫丝备料；超时批次污染去偏排序 | 时窗按半开 `[起点,终点)` 几何求交，在途撞窗硬拦截；计划撞窗可重排至终点解除；`抵厂耗时=等待+运程` 叠加 `drying_hours_elapsed` 校验烘茧时限，不合格者不进入 IPS 池；原批等待不可行时按 IPS 排名改调替补，全不可行返回 `NO_FEASIBLE_BATCH` | `src/silk_cocoon_recall/cocoon_intercept_order/service.py` | `tests/test_cocoon_intercept_order.py` |
+| 同一拦截请求重试，或禁调规则发布/回滚后旧单仍被采购引用 | 重试产生不同去向/重复单据；回滚后旧拦截单失效却仍执行 | 订单号与指纹由全部启运安排+规则内容 SHA-256 派生，纯函数无时钟/随机；SQLite 以活跃 `order_id` 幂等回放；`SilkWorkflow` 在 publish/rollback 成功后将全部 `ISSUED` 单据置 `INVALIDATED`，重算生成新签发 | `src/silk_cocoon_recall/cocoon_intercept_order/service.py` / `silk_workflow.py` / `silk_wal_db.py` | `tests/test_cocoon_intercept_order.py` |
 
 ## 4. 核心一致性与工程不变式
 - **配置指纹与缓存一致性**：每次策略发布或回滚生成唯一的 SHA-256 `config_hash`，所有缓存结果均以 `config_hash` 为键并接收 `silk_ban_registry` 主动失效广播。
+- **拦截单确定性与失效重算**：拦截单 `order_id = IO-<SHA-256(全部启运安排+时窗+截止+规则绑定+候选)[:12]>`；启运安排与规则不变时，任意重试（纯函数重算或存储幂等回放）的 `batch_id → disposition` 去向映射完全一致。禁调版本发布/回滚后，既有 `ISSUED` 拦截单统一置 `INVALIDATED`（记录 `invalidated_reason`），下一次请求按当前 `config_hash/version` 重算并签发新行；回滚恢复相同规则内容时，重算去向与旧版一致。
+- **时窗与耗时口径**：禁调时窗为半开区间 `[start_at, end_at)`（起点生效、终点解除）；在途批次（`depart_at <= as_of` 或显式 `in_transit`）运程区间与窗有正重叠即 `BAN_WINDOW_COLLISION`，不得入围且不进入 IPS 排序；计划中批次撞窗可将启运重排到 `end_at`，其 `arrival_offset_hours = wait_hours + transit_hours` 计入抵厂耗时，烘茧累计 `drying_hours_elapsed + arrival_offset_hours > min(policy.drying_limit_hours, batch.drying_max_hours)` 的批次不参与去偏排序。
 - **整数配额守恒**：在可用库存充足前提下，分配到各茧站槽位的茧包之和严格等于请求目标包数；库存不足时严格等于可调拨总供给。
 - **审计链防篡改与原子导出**：台账每条记录携带 `prev_hash` 与内容哈希 `entry_hash`，导出采用临时文件写入 + `os.fsync` + `os.replace`。
 

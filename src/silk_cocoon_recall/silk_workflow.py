@@ -28,6 +28,10 @@ from silk_cocoon_recall.cocoon_dispatch_log import (
     summarize_dispatch_view,
     verify_dispatch_chain,
 )
+from silk_cocoon_recall.cocoon_intercept_order import (
+    InterceptOrderStore,
+    build_intercept_order,
+)
 from silk_cocoon_recall.cocoon_intent_lexer import (
     ProcurementIntent,
     lex_procurement_intent,
@@ -104,6 +108,7 @@ class SilkWorkflow:
         self._seed_policy = json.loads(self.policy_path.read_text(encoding="utf-8"))
         self._seed_candidates = self._load_seed_candidates(self.station_seed_path)
         initialize_ban_registry(self.db, self._seed_policy)
+        self.intercept_store = InterceptOrderStore(self.db)
 
     @staticmethod
     def _load_seed_candidates(path: Path) -> tuple[CocoonBatchCandidate, ...]:
@@ -112,6 +117,7 @@ class SilkWorkflow:
         return tuple(CocoonBatchCandidate.from_dict(item) for item in rows)
 
     def close(self) -> None:
+        self.intercept_store.detach()
         self.db.close()
 
     def active_policy(self) -> QuarantinePolicy:
@@ -318,6 +324,140 @@ class SilkWorkflow:
             raise InvalidRequestError(f"Invalid quota payload: {exc}") from exc
         return plan.to_dict()
 
+    @staticmethod
+    def _merge_intent_into_payload(payload: dict[str, Any], intent: ProcurementIntent) -> None:
+        doc = intent.to_dict()
+        for key in (
+            "request_id",
+            "destination_mill",
+            "season",
+            "min_reelable_rate",
+            "min_unwinding_rate",
+            "max_moisture_pct",
+            "target_bales",
+        ):
+            payload.setdefault(key, doc[key])
+
+    def _prepare_intercept_payload(self, payload: str | dict[str, Any]) -> dict[str, Any]:
+        """Normalize intercept payload, lexing a natural-language query if present."""
+        if isinstance(payload, str):
+            payload = json.loads(payload)
+        if not isinstance(payload, dict):
+            raise InvalidRequestError("intercept order payload must be a JSON object")
+        prepared = dict(payload)
+
+        nested = prepared.get("request") or prepared.get("order") or prepared.get("intercept_order")
+        if isinstance(nested, dict):
+            merged = dict(nested)
+            for key, value in prepared.items():
+                merged.setdefault(key, value)
+            prepared = merged
+        elif isinstance(nested, str) and nested.strip():
+            intent = lex_procurement_intent(nested)
+            if intent.is_valid:
+                self._merge_intent_into_payload(prepared, intent)
+
+        query_text = prepared.get("query") or prepared.get("raw_text")
+        if isinstance(query_text, str) and query_text.strip() and not any(
+            prepared.get(k) is not None
+            for k in ("request_id", "destination_mill", "min_reelable_rate", "season")
+        ):
+            intent = lex_procurement_intent(prepared)
+            if intent.is_valid:
+                self._merge_intent_into_payload(prepared, intent)
+        return prepared
+
+    def run_intercept_order(
+        self,
+        payload: str | dict[str, Any],
+        *,
+        persist: bool = True,
+        record_audit: bool = True,
+    ) -> dict[str, Any]:
+        """Build (and persist) a deterministic procurement interception order."""
+        if isinstance(payload, str):
+            payload = json.loads(payload)
+        prepared = self._prepare_intercept_payload(payload)
+        policy = self.active_policy()
+        try:
+            order = build_intercept_order(prepared, policy=policy)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise InvalidRequestError(f"Invalid intercept order payload: {exc}") from exc
+
+        replayed = False
+        if persist:
+            order, replayed = self.intercept_store.save(order)
+
+        if record_audit and persist and not replayed:
+            self._record_intercept_audit(order)
+
+        result = order.to_dict()
+        result["persistence"] = {
+            "issue_seq": order.issue_seq,
+            "replayed": replayed,
+            "status": order.record_status,
+            "created_at": order.created_at,
+        }
+        return result
+
+    def _record_intercept_audit(self, order: Any) -> None:
+        """Append deterministic hash-chained audit rows for the order's decisions."""
+        audit_records: list[DispatchRecordInput] = []
+        for line in order.lines:
+            if line.disposition in {
+                "WAIT_ORIGINAL",
+                "DISPATCH_ORIGINAL",
+                "SUBSTITUTE_SELECTED",
+            }:
+                decision = "RELEASED"
+            elif line.disposition in {"STANDBY", "SUBSTITUTE_STANDBY"}:
+                continue
+            else:
+                decision = "BLOCKED"
+            entry_id = f"AUD-IO-{order.order_id[3:]}-{line.batch_id}".replace("_", "")[:80]
+            audit_records.append(
+                DispatchRecordInput(
+                    entry_id=entry_id,
+                    batch_id=line.batch_id,
+                    station_code=line.station_code or "UNKNOWN",
+                    decision=decision,
+                    reason_code=line.reason_code,
+                    config_hash=order.config_hash,
+                    bales=0,
+                    metadata={
+                        "intercept_order_id": order.order_id,
+                        "request_id": order.request_id,
+                        "disposition": line.disposition,
+                        "decision": order.decision,
+                        "destination_mill": line.destination_mill,
+                        "planned_depart_at": line.planned_depart_at,
+                        "planned_arrival_at": line.planned_arrival_at,
+                        "arrival_offset_hours": line.arrival_offset_hours,
+                        "rank": line.rank,
+                    },
+                )
+            )
+        if audit_records:
+            record_dispatch_batch(self.db, audit_records)
+
+    def list_intercept_orders(self, request_id: str | None = None) -> dict[str, Any]:
+        rows = self.intercept_store.list_orders(request_id=request_id)
+        return {
+            "count": len(rows),
+            "orders": rows,
+        }
+
+    def get_intercept_order(self, order_id: str) -> dict[str, Any] | None:
+        order = self.intercept_store.get_order(order_id)
+        return order.to_dict() if order is not None else None
+
+    # Method-name aliases for alternative caller conventions.
+    build_intercept_order = run_intercept_order
+    create_intercept_order = run_intercept_order
+    issue_intercept_order = run_intercept_order
+    generate_intercept_order = run_intercept_order
+    run_interception_order = run_intercept_order
+
     def get_ban_state(self) -> dict[str, Any]:
         active: BanEditionSnapshot = get_active_ban_edition(self.db)
         editions = list_ban_editions(self.db)
@@ -337,7 +477,15 @@ class SilkWorkflow:
             edition_input = BanEditionInput.from_dict(payload)
         except (KeyError, TypeError, ValueError) as exc:
             raise InvalidRequestError(f"Invalid ban publish payload: {exc}") from exc
-        return publish_ban_edition(self.db, edition_input)
+        result = publish_ban_edition(self.db, edition_input)
+        if result.accepted:
+            # Ban rules changed: every previously issued interception order is
+            # invalid and must be recomputed under the new config_hash/version.
+            self.intercept_store.invalidate_all_active(
+                new_config_hash=result.snapshot.config_hash if result.snapshot else None,
+                reason=f"ban_publish_{result.status_code.lower()}",
+            )
+        return result
 
     def rollback_ban(self, payload: dict[str, Any]) -> PublishResult:
         if "expected_version" not in payload or "target_version" not in payload:
@@ -349,13 +497,19 @@ class SilkWorkflow:
             raise InvalidRequestError(f"Version fields must be integers: {exc}") from exc
         reason = str(payload.get("reason", "rollback to prior baseline"))
         actor = str(payload.get("actor", "quarantine-supervisor"))
-        return rollback_ban_edition(
+        result = rollback_ban_edition(
             self.db,
             expected_version=expected_version,
             target_version=target_version,
             reason=reason,
             actor=actor,
         )
+        if result.accepted:
+            self.intercept_store.invalidate_all_active(
+                new_config_hash=result.snapshot.config_hash if result.snapshot else None,
+                reason=f"ban_rollback_{result.status_code.lower()}",
+            )
+        return result
 
     def run_eval(self, payload: dict[str, Any]) -> dict[str, Any]:
         cases_raw = payload.get("cases")

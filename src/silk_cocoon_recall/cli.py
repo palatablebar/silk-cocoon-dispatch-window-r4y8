@@ -188,6 +188,20 @@ def _run_ban(args: argparse.Namespace) -> int:
         wf.close()
 
 
+def _run_intercept(args: argparse.Namespace) -> int:
+    input_path = Path(args.input) if args.input else project_root_dir() / "sample_data/intercept_order_request.json"
+    payload = json.loads(input_path.read_text(encoding="utf-8"))
+    with tempfile.TemporaryDirectory(prefix="silk_intercept_") as tmp_dir:
+        db_file = args.db or str(Path(tmp_dir) / "intercept.sqlite3")
+        wf = SilkWorkflow(db_path=db_file, export_dir=Path(tmp_dir) / "exports")
+        try:
+            out = wf.run_intercept_order(payload)
+            print(json.dumps(out, ensure_ascii=False, indent=2))
+            return 0
+        finally:
+            wf.close()
+
+
 def _run_eval(args: argparse.Namespace) -> int:
     cases_path = Path(args.cases) if args.cases else project_root_dir() / "sample_data/silk_eval_cases.json"
     payload = json.loads(cases_path.read_text(encoding="utf-8"))
@@ -237,6 +251,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval = sub.add_parser("eval", help="Evaluate Recall@k, MRR, and NDCG@k offline")
     p_eval.add_argument("--cases", help="Path to evaluation JSON cases")
     p_eval.add_argument("--k", type=int, help="Cutoff k override")
+
+    p_intercept = sub.add_parser("intercept", help="Build a procurement interception order with batch destinations")
+    p_intercept.add_argument("--input", help="Path to intercept order request JSON (default: sample scenario)")
+    p_intercept.add_argument("--db", help="Optional SQLite DB path")
     return parser
 
 
@@ -253,6 +271,8 @@ def main(argv: list[str] | None = None) -> int:
         return _run_ban(args)
     if args.command == "eval":
         return _run_eval(args)
+    if args.command == "intercept":
+        return _run_intercept(args)
     return 1
 
 

@@ -35,6 +35,11 @@ def clear_invalidation_listeners() -> None:
     _EXTRA_LISTENERS.clear()
 
 
+def unregister_invalidation_listener(name: str) -> None:
+    """Remove a previously registered downstream invalidation subscriber."""
+    _EXTRA_LISTENERS.pop(name, None)
+
+
 def broadcast_cache_invalidation(new_config_hash: str) -> tuple[str, ...]:
     """Invalidate blight_season_gate, silk_ips_ranker, and cocoon_dispatch_log caches."""
     invalidated: list[str] = []

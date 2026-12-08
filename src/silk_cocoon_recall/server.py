@@ -18,6 +18,10 @@ ROUTES_MANIFEST: list[dict[str, str]] = [
     {"method": "POST", "path": "/api/cocoon/recall", "summary": "Intent lex + 3-path RRF + gate + IPS rank + quota"},
     {"method": "POST", "path": "/api/cocoon/gate", "summary": "Priority arbitration over blight/moisture/drying rules"},
     {"method": "POST", "path": "/api/cocoon/quota", "summary": "Largest-remainder cocoon bale quota allocation"},
+    {"method": "POST", "path": "/api/cocoon/intercept-order", "summary": "Build deterministic procurement interception order with batch destinations"},
+    {"method": "GET", "path": "/api/cocoon/intercept-order", "summary": "Fetch one persisted interception order by order_id"},
+    {"method": "GET", "path": "/api/cocoon/intercept-orders", "summary": "List persisted interception orders and invalidation status"},
+    {"method": "POST", "path": "/api/cocoon/interception-order", "summary": "Alias of /api/cocoon/intercept-order"},
     {"method": "GET", "path": "/api/ban/state", "summary": "Inspect SQLite WAL ban edition and downstream caches"},
     {"method": "POST", "path": "/api/ban/publish", "summary": "Optimistic-locked quarantine edition publish"},
     {"method": "POST", "path": "/api/ban/rollback", "summary": "Optimistic-locked quarantine edition rollback"},
@@ -109,6 +113,28 @@ class SilkRequestHandler(BaseHTTPRequestHandler):
                     ),
                 )
                 return
+            if path in {"/api/cocoon/intercept-order", "/api/intercept/order",
+                        "/api/cocoon/interception-order"}:
+                order_id = query.get("order_id", [""])[0].strip()
+                if not order_id:
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"error": "order_id query parameter is required", "code": "INVALID_REQUEST"},
+                    )
+                    return
+                order = wf.get_intercept_order(order_id)
+                if order is None:
+                    self._send_json(
+                        HTTPStatus.NOT_FOUND,
+                        {"error": f"Intercept order not found: {order_id}", "code": "NOT_FOUND"},
+                    )
+                    return
+                self._send_json(HTTPStatus.OK, order)
+                return
+            if path in {"/api/cocoon/intercept-orders", "/api/intercept/orders", "/api/cocoon/intercept"}:
+                request_id = query.get("request_id", [""])[0].strip() or None
+                self._send_json(HTTPStatus.OK, wf.list_intercept_orders(request_id=request_id))
+                return
             self._send_json(
                 HTTPStatus.NOT_FOUND,
                 {"error": f"Unknown route: {path}", "code": "NOT_FOUND"},
@@ -129,6 +155,11 @@ class SilkRequestHandler(BaseHTTPRequestHandler):
                 "/api/cocoon/recall",
                 "/api/cocoon/gate",
                 "/api/cocoon/quota",
+                "/api/cocoon/intercept-order",
+                "/api/cocoon/intercept-orders",
+                "/api/cocoon/intercept",
+                "/api/cocoon/interception-order",
+                "/api/intercept/order",
                 "/api/ban/publish",
                 "/api/ban/rollback",
                 "/api/eval/probe",
@@ -170,6 +201,16 @@ class SilkRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/cocoon/quota":
                 self._send_json(HTTPStatus.OK, wf.run_quota_only(body))
+                return
+
+            if path in {
+                "/api/cocoon/intercept-order",
+                "/api/cocoon/intercept-orders",
+                "/api/cocoon/intercept",
+                "/api/cocoon/interception-order",
+                "/api/intercept/order",
+            }:
+                self._send_json(HTTPStatus.OK, wf.run_intercept_order(body))
                 return
 
             if path == "/api/ban/publish":

@@ -1,0 +1,152 @@
+"""Public facade for the fresh-cocoon interception order (拦截单) module.
+
+Produces a deterministic procurement interception order explaining every
+batch's destination disposition under the ban time window, prep deadline and
+drying limit, with retry-stable destinations and ban-rollback invalidation.
+"""
+
+from .contracts import (
+    DECISION_DISPATCH_ORIGINAL,
+    DECISION_DISPATCH_SUBSTITUTE,
+    DECISION_NO_FEASIBLE_BATCH,
+    DECISION_WAIT_ORIGINAL,
+    DISP_COLLISION_INTERCEPTED,
+    DISP_DEADLINE_UNFEASIBLE,
+    DISP_DISPATCH_ORIGINAL,
+    DISP_DRYING_EXCLUDED,
+    DISP_GRADE_MISMATCH,
+    DISP_MOISTURE_REJECTED,
+    DISP_ORIGINAL_DEFERRED,
+    DISP_QUARANTINE_BLOCKED,
+    DISP_STANDBY,
+    DISP_SUBSTITUTE_SELECTED,
+    DISP_SUBSTITUTE_STANDBY,
+    DISP_WAIT_ORIGINAL,
+    ORDER_STATUS_INVALIDATED,
+    ORDER_STATUS_ISSUED,
+    PLAN_DECLARED,
+    PLAN_WAIT_BAN_LIFT,
+    ROLE_CANDIDATE,
+    ROLE_ORIGINAL,
+    ROLE_SUBSTITUTE,
+    BanTimeWindow,
+    InterceptBatchInput,
+    InterceptOrder,
+    InterceptOrderLine,
+    InterceptOrderRequest,
+    InterceptRules,
+    ShipmentArrangement,
+    parse_clock_hours,
+)
+from .service import (
+    InterceptOrderService,
+    InterceptOrderStore,
+    build_intercept_order,
+    build_intercept_order_dict,
+    build_interception_order,
+    build_interception_order_dict,
+    compute_fingerprint,
+    create_intercept_order,
+    create_interception_order,
+    generate_intercept_order,
+    generate_interception_order,
+    intercept_recall,
+    intervals_collide,
+    issue_intercept_order,
+    issue_intercept_order_document,
+    issue_interception_order,
+    make_intercept_order,
+    make_interception_order,
+    order_id_for_fingerprint,
+    plan_batch_destinations,
+    recover_wait_plan,
+    resolve_batch_destinations,
+    resolve_intercept_order,
+    resolve_declared_plan,
+    run_intercept_order,
+)
+
+# Class-name compatibility aliases for alternative reference naming.
+InterceptionOrder = InterceptOrder
+InterceptOrderResult = InterceptOrder
+InterceptOrderDocument = InterceptOrder
+InterceptTicket = InterceptOrder
+InterceptRequest = InterceptOrderRequest
+InterceptOrderInput = InterceptOrderRequest
+InterceptBatch = InterceptBatchInput
+BatchDestinationLine = InterceptOrderLine
+InterceptOrderItem = InterceptOrderLine
+BanWindow = BanTimeWindow
+QuarantineTimeWindow = BanTimeWindow
+
+__all__ = [
+    # Contracts / vocabulary
+    "BanTimeWindow",
+    "BanWindow",
+    "QuarantineTimeWindow",
+    "InterceptBatchInput",
+    "InterceptBatch",
+    "InterceptOrder",
+    "InterceptionOrder",
+    "InterceptOrderResult",
+    "InterceptOrderDocument",
+    "InterceptTicket",
+    "InterceptOrderLine",
+    "BatchDestinationLine",
+    "InterceptOrderItem",
+    "InterceptOrderRequest",
+    "InterceptRequest",
+    "InterceptOrderInput",
+    "InterceptRules",
+    "ShipmentArrangement",
+    "parse_clock_hours",
+    "DECISION_WAIT_ORIGINAL",
+    "DECISION_DISPATCH_ORIGINAL",
+    "DECISION_DISPATCH_SUBSTITUTE",
+    "DECISION_NO_FEASIBLE_BATCH",
+    "DISP_WAIT_ORIGINAL",
+    "DISP_DISPATCH_ORIGINAL",
+    "DISP_SUBSTITUTE_SELECTED",
+    "DISP_SUBSTITUTE_STANDBY",
+    "DISP_STANDBY",
+    "DISP_ORIGINAL_DEFERRED",
+    "DISP_COLLISION_INTERCEPTED",
+    "DISP_DRYING_EXCLUDED",
+    "DISP_QUARANTINE_BLOCKED",
+    "DISP_MOISTURE_REJECTED",
+    "DISP_GRADE_MISMATCH",
+    "DISP_DEADLINE_UNFEASIBLE",
+    "ORDER_STATUS_ISSUED",
+    "ORDER_STATUS_INVALIDATED",
+    "PLAN_DECLARED",
+    "PLAN_WAIT_BAN_LIFT",
+    "ROLE_ORIGINAL",
+    "ROLE_SUBSTITUTE",
+    "ROLE_CANDIDATE",
+    # Engine / registry
+    "InterceptOrderStore",
+    "InterceptOrderService",
+    "build_intercept_order",
+    "build_intercept_order_dict",
+    "build_interception_order",
+    "build_interception_order_dict",
+    "create_intercept_order",
+    "create_interception_order",
+    "generate_intercept_order",
+    "generate_interception_order",
+    "make_intercept_order",
+    "make_interception_order",
+    "issue_intercept_order_document",
+    "issue_intercept_order",
+    "issue_interception_order",
+    "run_intercept_order",
+    "plan_batch_destinations",
+    "resolve_batch_destinations",
+    "resolve_intercept_order",
+    "intercept_recall",
+    "compute_fingerprint",
+    "order_id_for_fingerprint",
+    "intervals_collide",
+    "resolve_declared_plan",
+    "recover_wait_plan",
+]
